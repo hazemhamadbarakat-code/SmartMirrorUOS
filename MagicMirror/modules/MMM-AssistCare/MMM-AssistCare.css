@@ -32,8 +32,49 @@
   grid-template-columns: 1fr 1fr;
   gap: 28px;
 }
+
+/* Functions card on the far left: half the width of a data card, and short
+   enough that it never outgrows the medicines card next to it. */
+.ac-grid-3 { grid-template-columns: 0.5fr 1fr 1fr; align-items: start; }
+
+.ac-fn-card {
+  font-size: 19px;
+  padding-top: 14px;
+  overflow: hidden;
+}
+.ac-fn-card .ac-h { font-size: 24px; margin-bottom: 6px; }
+.ac-fn-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.ac-fn-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ac-fn-key {
+  font-weight: 700;
+  white-space: nowrap;
+  border: 2px solid var(--ac-muted);
+  border-radius: 6px;
+  padding: 0 7px;
+  font-size: 17px;
+}
+.ac-fn-demo {
+  color: var(--ac-due);
+  font-size: 17px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 4px;
+}
+.ac-list-howto { margin: -6px 0 10px; }
 @media (orientation: portrait) {
-  .ac-grid { grid-template-columns: 1fr; }
+  .ac-grid, .ac-grid-3 { grid-template-columns: 1fr; }
 }
 
 .ac-card {

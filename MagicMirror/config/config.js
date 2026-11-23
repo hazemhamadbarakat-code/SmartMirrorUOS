@@ -56,7 +56,9 @@ let config = {
 			module: "MMM-AssistCare",
 			position: "middle_center",
 			config: {
-				userName: "Sara",               // shown and spoken in the welcome — change to the user's name
+				userName: "Dr. Mohamad Khairi", // shown and spoken in the welcome — change to the user's name
+				buzzer: true,                   // piezo buzzer fitted on D11
+				helpBuzzSeconds: 30,            // HELP alert pulses for this long unless cancelled
 				timeFormat: 12,                 // spoken times: "8 AM" is easier to follow than "08:00"
 				repeatMinutes: 5,
 				maxRepeats: 3,

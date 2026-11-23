@@ -10,7 +10,10 @@ Module.register("MMM-AssistCare", {
 		scheduleFile: "data/schedule.json",
 		stateFile: "data/state.json",
 		serialPort: "",                 // "" = auto-detect, or e.g. "/dev/ttyACM0"
-		buzzer: false,                  // no buzzer in this build; BUZZ commands are not sent
+		buzzer: true,                   // piezo buzzer on D11 through an NPN driver
+		buzzOnMs: 1200,                 // pulse on-time; the firmware beeps for this long per command
+		buzzPeriodMs: 1800,             // and is re-triggered this often, giving 1200 on / 600 off
+		buzzBeepMs: 800,                // single chirp when a reminder is announced
 		handCooldownMs: 2000,           // ignore repeat hand events inside this window (one wave = one action)
 
 		catchUpMinutes: 60,             // after a reboot, still remind if the dose was this recent
@@ -20,7 +23,12 @@ Module.register("MMM-AssistCare", {
 		timerMinutes: 5,
 
 		screenTimeoutSec: 300,          // screen off after no motion for this long (never during alerts)
-		welcomeCooldownMinutes: 30,
+		welcomeCooldownMinutes: 30,    // used only when welcomeCooldownSeconds is null
+		welcomeCooldownSeconds: 5,     // demo setting: the welcome re-triggers this soon after the last one
+		welcomeDisplaySeconds: 10,     // how long the greeting stays on screen
+		welcomeToggleWindowMs: 5000,   // a second motion inside this window hides it again
+		welcomeOnHand: true,           // a hand in front re-shows the greeting, silently
+		showFunctionList: true,        // the controls card to the left of the medicines
 		speakWelcome: true,
 		speakHowToAcknowledge: true,
 
@@ -30,7 +38,9 @@ Module.register("MMM-AssistCare", {
 		helpCancelBySecondPress: true,  // pressing HELP again also cancels it — the no-keyboard fallback
 		helpCancelAfterSec: 10,         // but not for this long, so a double-tap cannot clear the alert
 
-		keyboardSimulation: true,       // M motion, H hand, J hand-hold, E help, C cancel help, R test reminder
+		keyboardSimulation: true,       // M motion, H hand, J hand-hold, E help, C cancel help, R test reminder, FFF force cancel
+		forceCancelPresses: 3,          // presses of F that force-cancel HELP
+		forceCancelWindowMs: 1500,      // they must all land inside this window
 
 		admin: true,                    // diagnostics panel: triple-click the clock, or press A
 		adminClicks: 3,                 // clicks on the clock that open it
@@ -48,8 +58,11 @@ Module.register("MMM-AssistCare", {
 		},
 
 		screen: {
-			onCommand: "wlr-randr --output HDMI-A-2 --on",
-			offCommand: "wlr-randr --output HDMI-A-2 --off",
+			// screen.sh finds the live output itself. The old commands named
+			// HDMI-A-2 outright, so they failed on the other HDMI port and
+			// whenever no monitor was attached.
+			onCommand: "/home/embeddedproject/MagicMirror/modules/MMM-AssistCare/screen.sh on",
+			offCommand: "/home/embeddedproject/MagicMirror/modules/MMM-AssistCare/screen.sh off",
 			env: { WAYLAND_DISPLAY: "wayland-0", XDG_RUNTIME_DIR: "/run/user/1000" }
 		}
 	},
@@ -100,6 +113,23 @@ Module.register("MMM-AssistCare", {
 		});
 	},
 
+	// Three presses of F inside forceCancelWindowMs clear a HELP alert whatever
+	// the cancellation settings say. C is the normal keyboard cancel; this is
+	// the override for a demo where the hand sensor is unavailable and the
+	// second-press wait is in the way. Three presses, not one, so it cannot
+	// be hit by accident.
+	countForceCancel () {
+		const now = Date.now();
+		const windowMs = this.config.forceCancelWindowMs || 1500;
+		const needed = this.config.forceCancelPresses || 3;
+		this.fPresses = (this.fPresses || []).filter((t) => now - t < windowMs);
+		this.fPresses.push(now);
+		if (this.fPresses.length >= needed) {
+			this.fPresses = [];
+			this.sendSocketNotification("AC_INPUT", { event: "FORCECANCEL" });
+		}
+	},
+
 	toggleAdmin () {
 		this.setAdmin(!(this.acState && this.acState.admin && this.acState.admin.open));
 	},
@@ -127,10 +157,12 @@ Module.register("MMM-AssistCare", {
 
 	bindKeys () {
 		const map = { m: "MOTION", h: "HAND", j: "HANDHOLD", e: "HELP", c: "CANCELHELP" };
+		this.fPresses = [];
 		document.addEventListener("keydown", (e) => {
 			const k = e.key.toLowerCase();
 			if (map[k]) this.sendSocketNotification("AC_INPUT", { event: map[k] });
 			else if (k === "r") this.sendSocketNotification("AC_TEST_REMINDER");
+			else if (k === "f") this.countForceCancel();
 		});
 	},
 
@@ -153,6 +185,10 @@ Module.register("MMM-AssistCare", {
 		if (s.welcome) root.appendChild(this.el("div", "ac-welcome", s.welcome));
 
 		const grid = this.el("div", "ac-grid");
+		if (this.config.showFunctionList) {
+			grid.classList.add("ac-grid-3");
+			grid.appendChild(this.renderFunctions());
+		}
 		grid.appendChild(this.renderMeds(s.meds));
 		grid.appendChild(this.renderChecklist(s.checklist));
 		root.appendChild(grid);
@@ -197,10 +233,38 @@ Module.register("MMM-AssistCare", {
 		return box;
 	},
 
+	// Every function with the hardware action that fires it and the key that
+	// stands in for that action. No header row: each line is the function,
+	// the hardware action beneath it, and the key on the right.
+	renderFunctions () {
+		// Main functions only, one line each, so the card stays shorter than the
+		// medicines card beside it. The rest are in docs/CONTROLS.md.
+		const rows = [
+			["Wake / greeting", "M"],
+			["Acknowledge reminder", "H"],
+			["Tick next task", "H"],
+			["Timer on / off", "J"],
+			["Call for help", "E"],
+			["Cancel help", "C"],
+			["Force cancel", "FFF"]
+		];
+		const box = this.el("section", "ac-card ac-fn-card");
+		box.appendChild(this.el("div", "ac-fn-demo", "Demo purposes"));
+		box.appendChild(this.el("h2", "ac-h", "Functions"));
+		for (const [name, key] of rows) {
+			const row = this.el("div", "ac-row ac-fn-row");
+			row.appendChild(this.el("span", "ac-fn-name", name));
+			row.appendChild(this.el("span", "ac-fn-key", key));
+			box.appendChild(row);
+		}
+		return box;
+	},
+
 	renderChecklist (tasks) {
 		const box = this.el("section", "ac-card");
 		const done = tasks.filter((t) => t.doneAt).length;
 		box.appendChild(this.el("h2", "ac-h", `Today's list  ${done}/${tasks.length}`));
+		box.appendChild(this.el("div", "ac-sub ac-list-howto", "Wave a hand or press H to tick the next one. Click any line to check or uncheck it."));
 		let nextMarked = false;
 		for (const t of tasks) {
 			const isNext = !t.doneAt && !nextMarked;
@@ -310,7 +374,7 @@ Module.register("MMM-AssistCare", {
 		const sens = this.el("div", "ac-ad-grid");
 		const d = ad.distanceCm;
 		sens.appendChild(this.readout("Ultrasonic",
-			d === null || d === undefined ? "waiting…" : d < 0 ? "no echo" : `${d} cm`,
+			d === null || d === undefined ? "waiting…" : d < 0 ? "no echo" : `${d} cm away`,
 			d > 0 && d < 20 ? "ok" : ""));
 		sens.appendChild(this.readout("PIR", ad.motionActive ? "MOTION" : "idle", ad.motionActive ? "ok" : ""));
 		sens.appendChild(this.readout("Last motion", this.ago(ad.lastMotionAgoMs)));

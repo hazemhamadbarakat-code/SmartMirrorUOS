@@ -88,6 +88,7 @@ module.exports = NodeHelper.create({
 		this.speechQueue = [];
 		this.speaking = false;
 		this.helpBuzzTimer = null;
+		this.buzzPulseTimer = null;
 
 		// Diagnostics, shown in the admin panel. Counters run from boot; the
 		// distance is only polled while the panel is open, so the serial link
@@ -309,7 +310,7 @@ module.exports = NodeHelper.create({
 	announce (alert) {
 		alert.lastSpokenAt = Date.now();
 		this.setScreen(true);
-		this.sendSerial("BUZZ:BEEP");
+		this.buzzBeep();
 		this.speak(alert.speech || alert.title);
 		if (alert.kind !== "timer" && this.cfg.speakHowToAcknowledge) {
 			this.speak("Hold your hand near the mirror when done.");
@@ -360,7 +361,11 @@ module.exports = NodeHelper.create({
 			case "MOTION":
 				this.lastMotionAt = now;
 				this.setScreen(true);
-				if (now - this.lastWelcomeAt > this.cfg.welcomeCooldownMinutes * 60000) {
+				// A second movement while the greeting is still up takes it down again,
+				// so the same sensor both shows and hides it during a demo. Outside that
+				// window a movement shows the greeting as usual.
+				if (this.hideWelcomeOnSecondMotion(now)) break;
+				if (now - this.lastWelcomeAt > this.welcomeCooldownMs()) {
 					this.lastWelcomeAt = now;
 					this.doWelcome();
 				}
@@ -376,6 +381,9 @@ module.exports = NodeHelper.create({
 			case "HANDHOLD":
 				this.lastMotionAt = now;
 				this.setScreen(true);
+				// Re-show the greeting on a hand, with no speech: it makes the
+				// welcome demonstrable on demand instead of once per cooldown.
+				if (this.cfg.welcomeOnHand && !this.help.active && !this.alerts.length) this.doWelcome(true);
 				// One wave in front of the ultrasonic sensor produces a burst of
 				// HAND events, which would tick the whole checklist in a second.
 				// Act on the first and ignore the rest of the burst.
@@ -407,6 +415,15 @@ module.exports = NodeHelper.create({
 				this.cancelHelp(source);
 				break;
 
+			// Override: clears HELP and also dismisses a waiting reminder, so one
+			// shortcut returns the mirror to its resting state during a demo.
+			case "FORCECANCEL":
+				Log.warn(`[AssistCare] force cancel via ${source}`);
+				if (this.help.active) this.cancelHelp(`${source} (forced)`);
+				else this.stopBuzz();
+				if (this.alerts.length) this.acknowledgeTop(`${source} (forced)`);
+				break;
+
 			case "PONG":
 				break;
 
@@ -417,7 +434,21 @@ module.exports = NodeHelper.create({
 		this.broadcast();
 	},
 
-	doWelcome () {
+	// True when this motion was used to hide a greeting that is still on screen
+	// and went up less than welcomeToggleWindowMs ago.
+	hideWelcomeOnSecondMotion (now) {
+		const windowMs = Number(this.cfg.welcomeToggleWindowMs);
+		if (!Number.isFinite(windowMs) || windowMs <= 0) return false;
+		if (!this.welcome || now >= this.welcome.until) return false;
+		if (now - (this.welcomeShownAt || 0) > windowMs) return false;
+		clearTimeout(this.welcomeTimer);
+		this.welcomeTimer = null;
+		this.welcome = { text: "", until: 0 };
+		Log.info("[AssistCare] greeting hidden by a second movement");
+		return true;
+	},
+
+	doWelcome (silent) {
 		const now = new Date();
 		const remaining = this.schedule.checklist.filter((t) => !this.state.checklistDone[t.id]).length;
 		const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -426,9 +457,16 @@ module.exports = NodeHelper.create({
 			.sort((a, b) => this.minutesOfDay(a.time) - this.minutesOfDay(b.time))[0];
 
 		const text = `${this.greeting(now)}`;
-		this.welcome = { text, until: Date.now() + 60 * 1000 };
+		const showSec = Number(this.cfg.welcomeDisplaySeconds);
+		const showMs = (Number.isFinite(showSec) && showSec > 0 ? showSec : 60) * 1000;
+		this.welcome = { text, until: Date.now() + showMs };
+		// tick() only broadcasts every 10 s, so without this the greeting would
+		// stay on screen long after it expired.
+		clearTimeout(this.welcomeTimer);
+		this.welcomeTimer = setTimeout(() => this.broadcast(), showMs + 50);
+		this.welcomeShownAt = Date.now();
 
-		if (!this.alerts.length && this.cfg.speakWelcome) {
+		if (!silent && !this.alerts.length && this.cfg.speakWelcome) {
 			let s = `${text}. It is ${this.spokenTime(now)}.`;
 			if (remaining) s += ` You have ${remaining} task${remaining > 1 ? "s" : ""} left on your list today.`;
 			if (nextMed) {
@@ -490,16 +528,58 @@ module.exports = NodeHelper.create({
 		this.setScreen(true);
 		this.speechQueue = [];        // HELP message goes first
 		this.speak(this.cfg.helpSpeech);
-		this.sendSerial("BUZZ:PULSE");
+		this.startBuzzPulse(this.cfg.helpBuzzSeconds);
+	},
+
+	// ------------------------------------------------------------------ buzzer
+	// The firmware understands one command: BUZZ:<1-5000>, a single beep of
+	// that many milliseconds which stops on its own. There is no OFF and no
+	// pulse mode, so a sustained HELP alert is produced here by re-arming
+	// the beep on an interval, and cancelled by stopping that interval.
+	// Seconds win when set, so a demo can re-trigger the welcome every few
+	// seconds without writing the cooldown as a fraction of a minute.
+	welcomeCooldownMs () {
+		const sec = Number(this.cfg.welcomeCooldownSeconds);
+		if (Number.isFinite(sec) && sec >= 0) return sec * 1000;
+		const min = Number(this.cfg.welcomeCooldownMinutes);
+		return Number.isFinite(min) ? min * 60000 : 30 * 60000;
+	},
+
+	buzzBeep (force) {
+		this.sendSerial(`BUZZ:${this.buzzMs(this.cfg.buzzBeepMs, 300)}`, force);
+	},
+
+	buzzMs (value, fallback) {
+		const ms = Number(value);
+		if (!Number.isFinite(ms)) return fallback;
+		return Math.min(5000, Math.max(1, Math.round(ms)));   // the firmware rejects anything else
+	},
+
+	startBuzzPulse (seconds) {
+		this.stopBuzz();
+		const onMs = this.buzzMs(this.cfg.buzzOnMs, 400);
+		const periodMs = Math.max(onMs + 100, Number(this.cfg.buzzPeriodMs) || 1000);
+		const totalSec = Number(seconds) > 0 ? Number(seconds) : 30;
+		const beep = () => this.sendSerial(`BUZZ:${onMs}`);
+		beep();                                      // first pulse immediately
+		this.buzzPulseTimer = setInterval(beep, periodMs);
+		this.helpBuzzTimer = setTimeout(() => this.stopBuzz(), totalSec * 1000);
+		Log.info(`[AssistCare] buzzer pulsing ${onMs} ms every ${periodMs} ms for ${totalSec} s`);
+	},
+
+	stopBuzz () {
+		clearInterval(this.buzzPulseTimer);
 		clearTimeout(this.helpBuzzTimer);
-		this.helpBuzzTimer = setTimeout(() => this.sendSerial("BUZZ:OFF"), this.cfg.helpBuzzSeconds * 1000);
+		this.buzzPulseTimer = null;
+		this.helpBuzzTimer = null;
+		// No OFF command exists, so a pulse already running finishes: silence
+		// follows within buzzOnMs (400 ms by default).
 	},
 
 	cancelHelp (source) {
 		if (!this.help.active) return;
 		this.help = { active: false, since: null };
-		clearTimeout(this.helpBuzzTimer);
-		this.sendSerial("BUZZ:OFF");
+		this.stopBuzz();
 		Log.info(`[AssistCare] HELP cancelled via ${source}`);
 		this.speak("Help alert cancelled.");
 	},
@@ -536,7 +616,7 @@ module.exports = NodeHelper.create({
 			const [, led, mode] = action.split(":");
 			this.sendSerial(`LED:${LED_WIRE_NAMES[led] || led}:${mode}`);
 		} else if (action === "buzz") {
-			this.sendSerial("BUZZ:300", true);   // explicit test: bypass the no-buzzer guard
+			this.buzzBeep(true);                 // explicit test: sounds even with buzzer: false
 		} else if (action === "speak") {
 			this.speak("Speaker test. The smart mirror can hear itself.");
 		} else if (action === "reminder") {
@@ -690,9 +770,9 @@ module.exports = NodeHelper.create({
 	},
 
 	sendSerial (line, force) {
-		// This build has no buzzer; the firmware would answer BUZZ with ERR:CMD.
-		// Set buzzer: true in the module config if one is fitted and the sketch
-		// regains its BUZZ handler. `force` is for the admin panel's own test.
+		// With buzzer: false no BUZZ line is sent at all, so a board with no
+		// buzzer fitted never answers ERR. `force` is for the admin panel
+		// test, which sounds the buzzer whatever the config says.
 		if (!force && !this.cfg.buzzer && line.startsWith("BUZZ")) return false;
 		if (!this.port || !this.serial.connected) return false;
 		try {
