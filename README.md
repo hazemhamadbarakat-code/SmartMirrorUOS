@@ -1,8 +1,33 @@
+<div align="center">
+
 # Assistive Smart Mirror
 
-Low-cost assistive smart mirror for people with memory or mild cognitive difficulties.
-Raspberry Pi 4 runs **MagicMirror²** (open source, MIT) plus one custom module, **MMM-AssistCare**.
-An Arduino Mega 2560 handles the sensors and physical alerts over USB serial.
+**A low-cost smart mirror that helps people with memory difficulties get through the day: medicine reminders, a daily checklist, spoken alerts and a HELP button, all controlled without touching anything.**
+
+![C++](https://img.shields.io/badge/C++-00599C?logo=cplusplus&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
+![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
+![Arduino](https://img.shields.io/badge/Arduino%20Mega-00878F?logo=arduino&logoColor=white)
+![Raspberry Pi](https://img.shields.io/badge/Raspberry%20Pi%204-A22846?logo=raspberrypi&logoColor=white)
+
+<img src="docs/images/dashboard.png" width="820" alt="Mirror dashboard: clock, appointments, today's medicines and checklist">
+
+*The dashboard shown behind the two-way mirror (rendered from [`preview/mirror-preview.html`](preview/mirror-preview.html))*
+
+</div>
+
+## Highlights
+
+- **Wakes up when you walk past** (PIR motion sensor) and greets the user by name.
+- **Contactless hand gestures** with an ultrasonic sensor: a short wave ticks the next task or confirms a medicine, a long hold starts a timer or cancels HELP.
+- **Medicine reminders** that are full-screen, spoken aloud, and repeated until confirmed, with an amber LED and a beep.
+- **HELP button:** red flashing screen, buzzer and spoken message for a carer.
+- **Reliable by design:** custom USB serial protocol between the Arduino and the Pi, with automatic reconnection if the cable is unplugged.
+
+## How it works
+
+Raspberry Pi 4 runs **MagicMirror²** (open source, MIT) plus one custom module, **MMM-AssistCare** (JavaScript, Node.js).
+An Arduino Mega 2560 runs C++ firmware for the sensors and physical alerts, and talks to the Pi over USB serial.
 
 ```
 PIR ─┐                        USB serial                 ┌─ HDMI monitor (behind two-way mirror)
@@ -10,6 +35,8 @@ HC-SR04 ─┤  Arduino Mega ◄────────────────
 HELP button ─┤ (smartmirror_node.ino)  EVT:MOTION/HAND/HELP ►  MagicMirror² ├─ USB speaker (espeak-ng / Piper)
 LEDs + buzzer ◄┘                      ◄ LED/BUZZ           + MMM-AssistCare
 ```
+
+Prototyped in Tinkercad and [Wokwi](docs/wokwi-diagram.json) before building the hardware.
 
 ## What is where
 
@@ -64,17 +91,17 @@ LEDs + buzzer ◄┘                      ◄ LED/BUZZ           + MMM-AssistCar
    (Board: Arduino Mega or Mega 2560, Processor: ATmega2560), then plug the board into the Pi.
 4. `pm2 logs mm` should show `serial open on /dev/ttyACM0`.
 
-## Bench testing order (matches Notion phase 3–5)
+## Bench testing order
 
 1. **Arduino alone** — Arduino IDE Serial Monitor at 115200, line ending "Newline". You should see `READY`, the LED/beep self-test, then `MOTION`/`NOMOTION`, `HAND`, `HANDHOLD`, `HELP`. Type `LED:A:BLINK`, `BUZZ:BEEP`, `DEBUG:ON` (shows `DIST:` to tune `HAND_CM`).
 2. **Pi alone** — no Arduino needed. In the mirror window press **M** motion · **H** hand · **J** hand-hold · **E** HELP · **C** cancel HELP · **R** test reminder. To test a real reminder now, set a medicine's `time` to two minutes from now in `schedule.json`.
-3. **Together** — unplug the Uno while running: the dashboard shows "Sensors disconnected", reminders keep speaking, and it reconnects by itself when plugged back in.
+3. **Together** — unplug the Arduino while running: the dashboard shows "Sensors disconnected", reminders keep speaking, and it reconnects by itself when plugged back in.
 
 ## Demo script
 
 approach (PIR) → screen wakes, "Good morning, Sara…" → reminder fires (set a time 1 min ahead) → spoken + amber LED → hand near sensor → "marked as taken at …", green LED → short hand = tick a task → long hand = timer → press HELP → red screen + buzzer → carer holds hand 2 s → cancelled.
 
-## Things still to decide / verify on the real hardware
+## Hardware tuning notes
 
 - `HAND_CM` (12 cm) and the PIR pots depend on where the sensors sit in the frame — tune with `DEBUG:ON`.
 - Screen on/off uses `wlr-randr`; `setup-pi.sh` detects the output name. If your monitor doesn't wake from a DPMS off, set `screen.offCommand` to `""` and the screen will just stay on.
