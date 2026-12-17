@@ -4,12 +4,30 @@ Low-cost assistive smart mirror for people with memory or mild cognitive difficu
 Raspberry Pi 4 runs **MagicMirror²** (open source, MIT) plus one custom module, **MMM-AssistCare**.
 An Arduino Mega 2560 handles the sensors and physical alerts over USB serial.
 
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" width="900" alt="Main dashboard: clock, appointments, today's medicines and the daily checklist">
+  <br><em>Main dashboard, captured on the Raspberry Pi: clock, appointments, today's medicines and the daily checklist.</em>
+</p>
+
+> **Scope of this build.** The prototype runs on a standard HDMI monitor. The two-way mirror
+> panel and frame are specified but not built (outside the project budget), so they are future work.
+> The mirror is a passive layer in front of the same display: no software changes when it is added.
+
 ```
-PIR ─┐                        USB serial                 ┌─ HDMI monitor (behind two-way mirror)
+PIR ─┐                        USB serial                 ┌─ HDMI monitor (two-way mirror: future work)
 HC-SR04 ─┤  Arduino Mega ◄──────────────────►  Raspberry Pi 4 ─┤
 HELP button ─┤ (smartmirror_node.ino)  EVT:MOTION/HAND/HELP ►  MagicMirror² ├─ USB speaker (espeak-ng / Piper)
 LEDs + buzzer ◄┘                      ◄ LED/BUZZ           + MMM-AssistCare
 ```
+
+## Screens
+
+| HELP requested | Diagnostics (admin) panel |
+| --- | --- |
+| <img src="docs/screenshots/help-requested.png" alt="Full-screen red HELP REQUESTED alert"> | <img src="docs/screenshots/diagnostics.png" alt="Diagnostics panel with serial link, sensor readings, test outputs and live serial log"> |
+| Pressing the HELP button turns the whole screen red, speaks a message, blinks the red LED and pulses the buzzer. It shows when HELP was pressed and how the carer cancels it. | Hidden maintenance panel: triple-click the clock or press **A**. Shows the serial link, live sensor readings and event counts, buttons to test every LED, the buzzer, the speaker and a reminder, and the raw serial log. Closes itself after 60 s or with **Esc**. |
+
+All three screenshots were taken from the running Raspberry Pi 4 with `grim` (1920 × 1080).
 
 ## What is where
 
@@ -41,7 +59,7 @@ LEDs + buzzer ◄┘                      ◄ LED/BUZZ           + MMM-AssistCar
 | 2 | Contactless hand control | `HAND` (≥ 0.3 s, then removed) and `HANDHOLD` (≥ 1.5 s). 1 s cooldown + must remove hand before the next gesture. |
 | 4 | Medication reminders | `schedule.json` → full-screen prompt + speech + amber LED + beep. Repeats every 5 min, up to 3 times, then shown as "Not taken". Hand = "taken at 08:03". |
 | 5 | Daily checklist | `HAND` ticks the next task (spoken: "Brush teeth, done. Next: …"). Saved across reboots, resets daily. Also clickable with a mouse. |
-| 6 | HELP button | Red flashing screen, spoken message, red LED blinking, buzzer pulsing for 30 s. Carer cancels with a 1.5 s hand hold (or `C` key). Local only. |
+| 6 | HELP button | Red full-screen alert, spoken message, red LED blinking, buzzer pulsing for 30 s. Carer cancels with a hand hold near the mirror, by pressing HELP again after 10 s, or with the `C` key. Local only. |
 | 7 | Audio reader | espeak-ng (works out of the box) or Piper (natural voice, offline). Queue so messages never overlap. |
 | 8 | High contrast | Large bold white-on-black, status shown with words and symbols, not colour alone. |
 | 10 | Visual alerts | LEDs: green = all fine, amber blink = waiting for confirmation, red blink = HELP. Full-screen overlays. |
@@ -49,6 +67,7 @@ LEDs + buzzer ◄┘                      ◄ LED/BUZZ           + MMM-AssistCar
 | 12 | Personalised welcome | `userName` greeting by time of day, plus spoken time, tasks left and next medicine. Max once per 30 min. |
 | 14 | Touch-free timer | When no reminder is showing, `HANDHOLD` starts a 5-min timer / cancels it. Large countdown, spoken + full-screen when done. |
 | 18 | Exercise prompts | `schedule.json` exercises with steps, read aloud, acknowledged by hand. Not medical monitoring. |
+| – | Diagnostics panel | Hidden admin view (triple-click the clock or press `A`): serial status, sensor readings, event counts, LED / buzzer / speaker / reminder / HELP test buttons, live serial log. |
 
 **What a hand gesture does** (in priority order): HELP active → long hold cancels it · a reminder is showing → confirms it · otherwise short = tick next task, long = start/stop timer.
 
@@ -67,8 +86,8 @@ LEDs + buzzer ◄┘                      ◄ LED/BUZZ           + MMM-AssistCar
 ## Bench testing order (matches Notion phase 3–5)
 
 1. **Arduino alone** — Arduino IDE Serial Monitor at 115200, line ending "Newline". You should see `READY`, the LED/beep self-test, then `MOTION`/`NOMOTION`, `HAND`, `HANDHOLD`, `HELP`. Type `LED:A:BLINK`, `BUZZ:BEEP`, `DEBUG:ON` (shows `DIST:` to tune `HAND_CM`).
-2. **Pi alone** — no Arduino needed. In the mirror window press **M** motion · **H** hand · **J** hand-hold · **E** HELP · **C** cancel HELP · **R** test reminder. To test a real reminder now, set a medicine's `time` to two minutes from now in `schedule.json`.
-3. **Together** — unplug the Uno while running: the dashboard shows "Sensors disconnected", reminders keep speaking, and it reconnects by itself when plugged back in.
+2. **Pi alone** — no Arduino needed. In the mirror window press **M** motion · **H** hand · **J** hand-hold · **E** HELP · **C** cancel HELP · **R** test reminder · **A** diagnostics panel. To test a real reminder now, set a medicine's `time` to two minutes from now in `schedule.json`.
+3. **Together** — unplug the Mega while running: the dashboard shows "Sensors disconnected", reminders keep speaking, and it reconnects by itself when plugged back in.
 
 ## Demo script
 
