@@ -9,10 +9,6 @@ An Arduino Mega 2560 handles the sensors and physical alerts over USB serial.
   <br><em>Main dashboard, captured on the Raspberry Pi: clock, appointments, today's medicines and the daily checklist.</em>
 </p>
 
-> **Scope of this build.** The prototype runs on a standard HDMI monitor. The two-way mirror
-> panel and frame are specified but not built (outside the project budget), so they are future work.
-> The mirror is a passive layer in front of the same display: no software changes when it is added.
-
 ```
 PIR ─┐                        USB serial                 ┌─ HDMI monitor (two-way mirror: future work)
 HC-SR04 ─┤  Arduino Mega ◄──────────────────►  Raspberry Pi 4 ─┤
@@ -28,6 +24,17 @@ LEDs + buzzer ◄┘                      ◄ LED/BUZZ           + MMM-AssistCar
 | Pressing the HELP button turns the whole screen red, speaks a message, blinks the red LED and pulses the buzzer. It shows when HELP was pressed and how the carer cancels it. | Hidden maintenance panel: triple-click the clock or press **A**. Shows the serial link, live sensor readings and event counts, buttons to test every LED, the buzzer, the speaker and a reminder, and the raw serial log. Closes itself after 60 s or with **Esc**. |
 
 All three screenshots were taken from the running Raspberry Pi 4 with `grim` (1920 × 1080).
+
+## Wiring
+
+<p align="center">
+  <img src="docs/screenshots/wiring-tinkercad.png" width="800" alt="Tinkercad circuit: HC-SR04, PIR sensor, HELP button, three LEDs, transistor-driven buzzer on a breadboard wired to an Arduino">
+</p>
+
+Tinkercad model of the sensor board: HC-SR04 ultrasonic sensor, PIR motion sensor, HELP push button,
+green / amber / red LEDs with resistors, and the buzzer driven through an NPN transistor with a flyback diode.
+Tinkercad only offers the Uno, so the model uses one; the build itself uses a Mega 2560.
+The as-built pin map is in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
 ## What is where
 
